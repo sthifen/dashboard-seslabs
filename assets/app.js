@@ -223,9 +223,13 @@
       opt.textContent = daysWithData.has(d) ? d : `${d} (sin datos)`;
       daySelect.appendChild(opt);
     });
-    // Selecciona el día más reciente con datos por default, si existe.
-    const lastWithData = sortedDays.filter((d) => daysWithData.has(d)).pop();
-    daySelect.value = lastWithData || (sortedDays.length ? sortedDays[sortedDays.length - 1] : "all");
+    // Por default cada sensor muestra SU último día con datos. Antes se
+    // elegía el último día con datos de CUALQUIER sensor: como ThingSpeak
+    // trae datos de hoy en vivo y los CSV de Drive (piranómetro, SQ,
+    // Spektron, SP722) solo se suben al terminar el día, el default siempre
+    // caía en "hoy" y esas tarjetas salían vacías.
+    daySelect.insertBefore(new Option("Último día de cada sensor", "latest"), daySelect.firstChild);
+    daySelect.value = "latest";
 
     const hourFrom = document.getElementById("hourFromSelect");
     const hourTo = document.getElementById("hourToSelect");
@@ -255,9 +259,16 @@
     return { day, hFrom, hTo };
   }
 
+  function lastDateOf(points) {
+    let last = null;
+    points.forEach((p) => { if (!last || p.date > last) last = p.date; });
+    return last;
+  }
+
   function filterPoints(points, filter) {
+    const day = filter.day === "latest" ? lastDateOf(points) : filter.day;
     return points.filter((p) => {
-      if (filter.day !== "all" && p.date !== filter.day) return false;
+      if (day !== "all" && p.date !== day) return false;
       if (p.hh < filter.hFrom || p.hh > filter.hTo) return false;
       return true;
     });
@@ -315,7 +326,7 @@
         ? `<div class="card-chart"><canvas id="chart-${meta.key}"></canvas></div>`
         : `<div class="card-empty">Sin datos para el rango seleccionado.</div>`}
       <div class="card-foot">
-        <span>${points.length} puntos</span>
+        <span>${points.length} puntos${points.length && currentFilter().day === "latest" ? ` · ${points[0].date}` : ""}</span>
         ${points.length ? `<button class="table-toggle" data-key="${meta.key}">Ver tabla</button>` : ""}
       </div>
     `;
@@ -516,7 +527,16 @@
 
     const selected = Array.from(document.querySelectorAll(".compare-check:checked")).map((el) => el.value);
     const normalize = document.getElementById("normalizeToggle").checked;
-    const filter = currentFilter();
+    let filter = currentFilter();
+    if (filter.day === "latest") {
+      // Para comparar hace falta el mismo día en todos: el último día que
+      // tienen en común los sensores marcados.
+      const dateSets = selected.map((k) => new Set((state.parsed[k] || []).map((p) => p.date)));
+      const common = dateSets.length
+        ? Array.from(dateSets[0]).filter((d) => dateSets.every((s) => s.has(d))).sort().pop()
+        : null;
+      filter = { ...filter, day: common || "all" };
+    }
 
     if (state.compareChart) { state.compareChart.destroy(); state.compareChart = null; }
 
